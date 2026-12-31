@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Kaggle AI Bridge</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e232c; --line:#2a303b;
+    --text:#e8ecf2; --muted:#8b94a3; --accent:#6f8cff; --accent2:#3d5afe;
+    --user:#2a3550; --ok:#38d39f; --warn:#f5b942; --err:#ff5d6c;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column;
+    height:100dvh; overflow:hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  header{
+    display:flex; align-items:center; gap:10px;
+    padding:10px 12px; background:var(--panel);
+    border-bottom:1px solid var(--line);
+    padding-top:max(10px, env(safe-area-inset-top));
+    flex:none;
+  }
+  header .title{font-weight:650; font-size:15px; letter-spacing:.2px}
+  header .sub{color:var(--muted); font-size:11px}
+  .grow{flex:1}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+  .dot.on{background:var(--ok); box-shadow:0 0 0 3px rgba(56,211,159,.15)}
+  .dot.warn{background:var(--warn)}
+  .dot.off{background:var(--err)}
+  .pill{
+    display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;
+    background:var(--panel2); border:1px solid var(--line); border-radius:999px; padding:4px 9px;
+  }
+  button{
+    font:inherit; color:var(--text); background:var(--panel2);
+    border:1px solid var(--line); border-radius:11px; padding:9px 12px; cursor:pointer;
+    -webkit-tap-highlight-color:transparent;
+  }
+  button:active{transform:translateY(1px)}
+  button.primary{background:linear-gradient(180deg,var(--accent),var(--accent2)); border:none; font-weight:650}
+  button.ghost{background:transparent}
+  button.danger{background:#2a171a; border-color:#5a2a30; color:#ffb3bb}
+  button:disabled{opacity:.45}
+  #chat{
+    flex:1; overflow-y:auto; padding:14px 12px 6px; display:flex; flex-direction:column; gap:10px;
+    scrollbar-width:thin;
+  }
+  .msg{display:flex; max-width:88%}
+  .msg.user{align-self:flex-end}
+  .msg.assistant{align-self:flex-start}
+  .bubble{
+    padding:10px 13px; border-radius:16px; white-space:pre-wrap; word-break:break-word;
+    background:var(--panel2); border:1px solid var(--line);
+  }
+  .msg.user .bubble{background:var(--user); border-color:#35456b; border-bottom-right-radius:5px}
+  .msg.assistant .bubble{border-bottom-left-radius:5px}
+  .bubble.thinking{color:var(--muted); font-style:italic}
+  .bubble .cursor{display:inline-block;width:7px;height:14px;background:var(--accent);margin-left:2px;vertical-align:-2px;animation:blink 1s steps(2) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .error-bubble{color:#ffb3bb; background:#2a171a; border:1px solid #5a2a30}
+  footer{
+    flex:none; padding:8px 10px 10px; background:var(--panel); border-top:1px solid var(--line);
+  }
+  .composer{display:flex; gap:8px; align-items:flex-end}
+  textarea{
+    flex:1; resize:none; min-height:44px; max-height:140px; padding:11px 13px;
+    border-radius:14px; border:1px solid var(--line); background:var(--panel2); color:var(--text);
+    font:inherit; outline:none; overflow-y:auto;
+  }
+  textarea:focus{border-color:var(--accent)}
+  .send{width:44px;height:44px;display:grid;place-items:center;padding:0;font-size:18px}
+  .send.stop{background:#2a171a;border-color:#5a2a30;color:#ffb3bb}
+  .hint{color:var(--muted); font-size:11px; text-align:center; margin-top:6px}
+  .banner{
+    display:none; align-items:center; gap:10px; padding:9px 12px; font-size:12px;
+    background:#221c10; color:#f5d08a; border-bottom:1px solid #4a3a18; flex:none;
+  }
+  .banner.show{display:flex}
+  .banner button{padding:5px 9px; font-size:12px}
+  dialog{
+    border:none; border-radius:18px; background:var(--panel); color:var(--text);
+    width:min(440px, calc(100vw - 24px)); padding:0; box-shadow:0 20px 60px rgba(0,0,0,.5);
+  }
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  .dlg{padding:18px}
+  .dlg h2{margin:0 0 4px; font-size:17px}
+  .dlg p{color:var(--muted); font-size:13px; margin:0 0 14px}
+  .field{display:flex; flex-direction:column; gap:6px; margin-bottom:12px}
+  .field label{font-size:12px; color:var(--muted)}
+  .field input{
+    width:100%; padding:11px 12px; border-radius:10px; border:1px solid var(--line);
+    background:var(--panel2); color:var(--text); font:inherit; outline:none;
+  }
+  .field input:focus{border-color:var(--accent)}
+  .row{display:flex; gap:8px; justify-content:flex-end; margin-top:6px}
+  .empty{
+    margin:auto; text-align:center; color:var(--muted); padding:30px 20px; max-width:330px;
+  }
+  .empty h1{font-size:19px; color:var(--text); margin:0 0 8px}
+  .empty p{font-size:13px; margin:0 0 16px}
+  .toast{
+    position:fixed; left:50%; bottom:86px; transform:translateX(-50%);
+    background:#22262f; border:1px solid var(--line); color:var(--text);
+    padding:8px 14px; border-radius:999px; font-size:12px; opacity:0; pointer-events:none;
+    transition:opacity .2s; z-index:50; white-space:nowrap;
+  }
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title">Kaggle AI Bridge</div>
+      <div class="sub" id="modelLabel">not connected</div>
+    </div>
+    <span class="grow"></span>
+    <span class="pill"><span class="dot" id="dot"></span><span id="statusText">checking</span></span>
+    <button class="ghost" id="btnSettings" title="Settings" aria-label="Settings">⚙︎</button>
+  </header>
+
+  <div class="banner" id="banner">
+    <span id="bannerText"></span>
+    <span class="grow"></span>
+    <button id="bannerAction"></button>
+  </div>
+
+  <section id="chat" aria-live="polite"></section>
+
+  <footer>
+    <div class="composer">
+      <textarea id="input" rows="1" placeholder="Message" autocomplete="off"></textarea>
+      <button class="send primary" id="btnSend" aria-label="Send">➤</button>
+      <button class="send stop" id="btnStop" style="display:none" aria-label="Stop">■</button>
+    </div>
+    <div class="hint" id="hint">Reply is generated on the notebook; it keeps going if your connection drops.</div>
+  </footer>
+
+  <dialog id="settingsDlg">
+    <div class="dlg">
+      <h2>Connect to your notebook</h2>
+      <p>Paste the link printed by the Kaggle cell (it ends in <code>?t=…</code>), or the backend address and its token.</p>
+      <div class="field">
+        <label for="inpLink">Link from the notebook</label>
+        <input id="inpLink" type="url" placeholder="https://xxxx.trycloudflare.com/?t=abc123" inputmode="url" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="inpToken">…or token (if only the address is known)</label>
+        <input id="inpToken" type="text" placeholder="access token" autocomplete="off">
+      </div>
+      <div class="row">
+        <button class="ghost" id="btnCancelSettings">Cancel</button>
+        <button class="primary" id="btnSaveSettings">Connect</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="endDlg">
+    <div class="dlg">
+      <h2>End the session?</h2>
+      <p>This stops the AI server in your notebook and frees the GPU. Your chat history stays on this phone; to chat again, run the notebook cell again and open the new link.</p>
+      <div class="row">
+        <button class="ghost" id="btnCancelEnd">Cancel</button>
+        <button class="danger" id="btnConfirmEnd">End session</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+  const LS = 'kbr_v1';
+  const { log, warn } = console;
+
+  const el = {
+    chat: document.getElementById('chat'),
+    input: document.getElementById('input'),
+    send: document.getElementById('btnSend'),
+    stop: document.getElementById('btnStop'),
+    dot: document.getElementById('dot'),
+    status: document.getElementById('statusText'),
+    model: document.getElementById('modelLabel'),
+    settings: document.getElementById('btnSettings'),
+    settingsDlg: document.getElementById('settingsDlg'),
+    inpLink: document.getElementById('inpLink'),
+    inpToken: document.getElementById('inpToken'),
+    saveSettings: document.getElementById('btnSaveSettings'),
+    cancelSettings: document.getElementById('btnCancelSettings'),
+    banner: document.getElementById('banner'),
+    bannerText: document.getElementById('bannerText'),
+    bannerAction: document.getElementById('bannerAction'),
+    endDlg: document.getElementById('endDlg'),
+    cancelEnd: document.getElementById('btnCancelEnd'),
+    confirmEnd: document.getElementById('btnConfirmEnd'),
+    toast: document.getElementById('toast'),
+  };
+
+  const state = {
+    backend: '',   // origin, no trailing slash
+    token: '',
+    messages: [],  // {role:'user'|'assistant', content:string}
+    busy: false,
+  };
+  let currentJob = null;
+
+  // ---------- persistence ----------
+  function save() {
+    localStorage.setItem(LS, JSON.stringify({
+      backend: state.backend,
+      token: state.token,
+      messages: state.messages,
+    }));
+  }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(LS) || '{}');
+      state.backend = s.backend || '';
+      state.token = s.token || '';
+      state.messages = Array.isArray(s.messages) ? s.messages : [];
+    } catch (e) { warn('load', e); }
+  }
+
+  function adoptTokenFromUrl() {
+    const url = new URL(location.href);
+    const t = url.searchParams.get('t');
+    if (t) {
+      state.token = t;
+      state.backend = url.origin;
+      url.searchParams.delete('t');
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+      save();
+    }
+  }
+
+  // ---------- helpers ----------
+  const api = (p) => (state.backend || location.origin) + p;
+  function headers(json) {
+    const h = { 'X-Bridge-Token': state.token };
+    if (json) h['Content-Type'] = 'application/json';
+    return h;
+  }
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  let toastTimer = null;
+  function toast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.toast.classList.remove('show'), 2000);
+  }
+  function setStatus(kind, text) {
+    el.dot.className = 'dot ' + (kind || '');
+    el.status.textContent = text || '';
+  }
+  function scrollBottom() {
+    el.chat.scrollTop = el.chat.scrollHeight;
+  }
+
+  // ---------- rendering ----------
+  function renderAll() {
+    el.chat.innerHTML = '';
+    if (!state.messages.length) {
+      el.chat.innerHTML = '<div class="empty"><h1>Chat with your Kaggle AI</h1><p>Your conversations are saved on this phone. Open the link from your notebook, then start typing.</p></div>';
+      return;
+    }
+    for (const m of state.messages) appendBubble(m.role, m.content);
+    scrollBottom();
+  }
+  function appendBubble(role, content) {
+    const wrap = document.createElement('div');
+    wrap.className = 'msg ' + role;
+    const b = document.createElement('div');
+    b.className = 'bubble';
+    b.textContent = content;
+    wrap.appendChild(b);
+    el.chat.appendChild(wrap);
+    scrollBottom();
+    return b;
+  }
+
+  // ---------- status ----------
+  let healthTimer = null;
+  async function checkHealth() {
+    if (!state.backend && !state.token) { setStatus('', 'not connected'); return false; }
+    try {
+      const r = await fetch(api('/api/status'), { headers: headers(false) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const s = await r.json();
+      setStatus('on', s.model ? 'online' : 'ready');
+      el.model.textContent = s.model || 'model not loaded';
+      hideBanner();
+      return true;
+    } catch (e) {
+      setStatus('off', 'offline');
+      el.model.textContent = 'not connected';
+      showBanner('The notebook server is offline. Run the Kaggle cell again, then tap Reconnect.', 'Reconnect', () => checkHealth());
+      return false;
+    }
+  }
+  function startHealth() {
+    clearInterval(healthTimer);
+    healthTimer = setInterval(checkHealth, 8000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHealth(); });
+  }
+
+  function showBanner(text, actionLabel, action) {
+    el.bannerText.textContent = text;
+    el.bannerAction.textContent = actionLabel;
+    el.bannerAction.onclick = action;
+    el.banner.classList.add('show');
+  }
+  function hideBanner() { el.banner.classList.remove('show'); }
+
+  // ---------- sending ----------
+  function setBusy(b) {
+    state.busy = b;
+    el.send.style.display = b ? 'none' : '';
+    el.stop.style.display = b ? '' : 'none';
+  }
+
+  async function send() {
+    const text = el.input.value.trim();
+    if (!text || state.busy) return;
+    el.input.value = '';
+    autoSize();
+    state.messages.push({ role: 'user', content: text });
+    appendBubble('user', text);
+    const bubble = appendBubble('assistant', '');
+    bubble.classList.add('thinking');
+    bubble.textContent = '…';
+    setBusy(true);
+    save();
+
+    // payload: keep recent non-empty turns
+    const msgs = state.messages
+      .filter(m => m.content && m.content.trim())
+      .slice(-24)
+      .map(m => ({ role: m.role, content: m.content }));
+
+    try {
+      const r = await fetch(api('/api/chat'), {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ messages: msgs }),
+      });
+      if (!r.ok) {
+        let msg = 'HTTP ' + r.status;
+        try { const j = await r.json(); if (j.detail) msg = j.detail; } catch {}
+        throw new Error(msg);
+      }
+      const j = await r.json();
+      currentJob = j.id;
+      await streamJob(j.id, bubble);
+    } catch (e) {
+      bubble.classList.remove('thinking');
+      bubble.classList.add('error-bubble');
+      bubble.textContent = 'Could not start the reply: ' + (e.message || e);
+      state.messages.push({ role: 'assistant', content: bubble.textContent });
+      save();
+    } finally {
+      setBusy(false);
+      currentJob = null;
+    }
+  }
+
+  async function streamJob(id, bubble) {
+    let from = 0;
+    let done = false;
+    while (!done) {
+      if (!state.busy) return;
+      let r;
+      try {
+        r = await fetch(api('/api/stream/' + encodeURIComponent(id) + '?from=' + from), {
+          headers: headers(false),
+        });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+      } catch (e) {
+        setStatus('warn', 'reconnecting');
+        await sleep(1200);
+        continue;
+      }
+      if (bubble.classList.contains('thinking')) {
+        bubble.classList.remove('thinking');
+        bubble.textContent = '';
+      }
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      try {
+        for (;;) {
+          const { done: eof, value } = await reader.read();
+          if (eof) break;
+          buf += dec.decode(value, { stream: true });
+          let idx;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const chunk = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const ev = parseEvent(chunk);
+            if (ev.event === 'token' && ev.data) {
+              bubble.textContent += ev.data.t || '';
+              from += (ev.data.t || '').length;
+              scrollBottom();
+            } else if (ev.event === 'done') {
+              done = true;
+            } else if (ev.event === 'error') {
+              bubble.classList.add('error-bubble');
+              bubble.textContent += '\n[error] ' + (ev.data && ev.data.message || 'unknown error');
+              done = true;
+            }
+          }
+          if (done) break;
+        }
+      } catch (e) { /* connection dropped — retry below */ }
+      try { reader.cancel(); } catch {}
+      if (!done) { await sleep(700); }  // reconnect from last token
+    }
+    // finalize
+    state.messages.push({ role: 'assistant', content: bubble.textContent });
+    save();
+  }
+
+  function parseEvent(chunk) {
+    let event = 'message';
+    let data = '';
+    for (const line of chunk.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data += line.slice(5).trim();
+    }
+    let parsed = null;
+    if (data) { try { parsed = JSON.parse(data); } catch { parsed = { t: data }; } }
+    return { event, data: parsed };
+  }
+
+  function stop() {
+    if (currentJob) {
+      fetch(api('/api/stop/' + encodeURIComponent(currentJob)), { method: 'POST', headers: headers(false) }).catch(() => {});
+    }
+    setBusy(false);
+    toast('Stopped');
+  }
+
+  // ---------- end session ----------
+  async function endSession() {
+    el.endDlg.close();
+    try {
+      await fetch(api('/api/session/stop'), { method: 'POST', headers: headers(false) });
+    } catch (e) { log(e); }
+    setBusy(false);
+    setStatus('off', 'session ended');
+    el.model.textContent = 'not connected';
+    showBanner('Session ended — GPU freed. Run the Kaggle cell again and open the new link from the notebook.', 'Settings', openSettings);
+    toast('Session ended');
+  }
+
+  // ---------- settings ----------
+  function openSettings() {
+    el.inpLink.value = state.backend ? state.backend + (state.token ? '/?t=' + state.token : '') : '';
+    el.inpToken.value = state.token || '';
+    el.settingsDlg.showModal();
+  }
+  function applyConnection() {
+    let link = el.inpLink.value.trim();
+    let token = el.inpToken.value.trim();
+    if (link) {
+      try {
+        const u = new URL(link);
+        if (u.searchParams.get('t')) token = u.searchParams.get('t');
+        state.backend = u.origin;
+      } catch { /* treat as origin */ state.backend = link.replace(/\/+$/, ''); }
+    }
+    if (token) state.token = token;
+    if (!state.backend) state.backend = location.origin;
+    save();
+    el.settingsDlg.close();
+    checkHealth();
+  }
+
+  // ---------- input ----------
+  function autoSize() {
+    el.input.style.height = 'auto';
+    el.input.style.height = Math.min(140, el.input.scrollHeight) + 'px';
+  }
+  function isMobile() { return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent); }
+
+  // ---------- init ----------
+  function init() {
+    load();
+    adoptTokenFromUrl();
+    if (!state.backend) state.backend = location.origin;
+    renderAll();
+    checkHealth();
+    startHealth();
+
+    el.send.addEventListener('click', send);
+    el.stop.addEventListener('click', stop);
+    el.input.addEventListener('input', autoSize);
+    el.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !isMobile()) { e.preventDefault(); send(); }
+    });
+    el.settings.addEventListener('click', openSettings);
+    el.cancelSettings.addEventListener('click', () => el.settingsDlg.close());
+    el.saveSettings.addEventListener('click', applyConnection);
+    el.bannerAction.addEventListener('click', () => {});
+    el.cancelEnd.addEventListener('click', () => el.endDlg.close());
+    el.confirmEnd.addEventListener('click', endSession);
+
+    // End-session button: add a menu action via long-press on model label? Simpler: settings dialog has it.
+    // Add an "End session" button inside settings dialog dynamically:
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.style.justifyContent = 'space-between';
+    const endBtn = document.createElement('button');
+    endBtn.className = 'danger';
+    endBtn.textContent = 'End session (save GPU)';
+    endBtn.addEventListener('click', () => { el.settingsDlg.close(); el.endDlg.showModal(); });
+    row.appendChild(endBtn);
+    el.settingsDlg.querySelector('.dlg').appendChild(row);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+
+    if (!state.token) openSettings();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

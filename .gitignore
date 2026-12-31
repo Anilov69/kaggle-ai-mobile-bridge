@@ -1,0 +1,8 @@
+# local model downloads, binaries, secrets — never commit these
+models/
+bin/
+*.gguf
+kaggle.json
+.env
+__pycache__/
+*.pyc

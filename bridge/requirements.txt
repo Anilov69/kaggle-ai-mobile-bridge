@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+huggingface_hub
+# CUDA build (preferred on Kaggle GPU):
+#   pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu121
+llama-cpp-python

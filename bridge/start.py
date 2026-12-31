@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Kaggle AI Mobile Bridge - one-cell starter.
+
+Usage, in a Kaggle notebook cell (GPU on, internet on):
+
+    !git clone https://github.com/Anilov69/kaggle-ai-mobile-bridge /kaggle/working/kaggle-ai-mobile-bridge 2>/dev/null; python /kaggle/working/kaggle-ai-mobile-bridge/bridge/start.py
+
+It installs what is missing, downloads an abliterated GGUF model,
+starts the FastAPI server and opens a public tunnel, then prints one
+link to open on your phone.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PORT = int(os.environ.get("PORT", "8000"))
+
+ON_KAGGLE = os.path.isdir("/kaggle/working")
+MODELS_DIR = Path(os.environ.get("MODELS_DIR", "/kaggle/working/models" if ON_KAGGLE else HERE.parent / "models"))
+BIN_DIR = Path(os.environ.get("BIN_DIR", "/kaggle/working/bin" if ON_KAGGLE else HERE.parent / "bin"))
+
+# Tried in order until one has a GGUF file.
+CANDIDATE_REPOS = [
+    "mradermacher/Qwen3-8B-abliterated-GGUF",
+    "bartowski/Qwen3-8B-abliterated-GGUF",
+    "mradermacher/Qwen3-8B-Instruct-abliterated-GGUF",
+    "QuantFactory/Qwen3-8B-abliterated-GGUF",
+]
+
+LLAMA_INDEXES = [
+    "https://abetlen.github.io/llama-cpp-python/whl/cu121",
+    "https://abetlen.github.io/llama-cpp-python/whl/cu122",
+    "https://abetlen.github.io/llama-cpp-python/whl/cu124",
+]
+
+
+# --------------------------------------------------------------------------
+# setup
+# --------------------------------------------------------------------------
+def pip_install(*args: str) -> int:
+    cmd = [sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", *args]
+    return subprocess.run(cmd).returncode
+
+
+def ensure_deps() -> None:
+    for mod, pkg in (("fastapi", "fastapi"), ("uvicorn", "uvicorn"), ("huggingface_hub", "huggingface_hub")):
+        try:
+            __import__(mod)
+        except Exception:
+            print(f"[setup] installing {pkg} ...", flush=True)
+            pip_install(pkg)
+
+    try:
+        import llama_cpp  # noqa: F401
+    except Exception:
+        print("[setup] installing llama-cpp-python (CUDA wheel if available) ...", flush=True)
+        ok = False
+        for index in LLAMA_INDEXES:
+            if pip_install("llama-cpp-python", "--extra-index-url", index) == 0:
+                try:
+                    import importlib
+
+                    importlib.invalidate_caches()
+                    import llama_cpp  # noqa: F401
+
+                    ok = True
+                    break
+                except Exception:
+                    continue
+        if not ok:
+            print("[setup] CUDA wheel failed, trying plain llama-cpp-python ...", flush=True)
+            pip_install("llama-cpp-python")
+
+
+# --------------------------------------------------------------------------
+# model
+# --------------------------------------------------------------------------
+def _pick_gguf(files: list[str]) -> str | None:
+    gg = [f for f in files if f.lower().endswith(".gguf") and "0000" not in f]
+    for key in ("Q4_K_M", "Q4_K", "Q4"):
+        hit = [f for f in gg if key in f]
+        if hit:
+            return hit[0]
+    return gg[0] if gg else None
+
+
+def find_model() -> tuple[Path, str]:
+    from huggingface_hub import HfApi, hf_hub_download
+
+    # 1. reuse a model downloaded earlier in this notebook session
+    if MODELS_DIR.exists():
+        existing = sorted(
+            (p for p in MODELS_DIR.rglob("*.gguf") if "0000" not in p.name),
+            key=lambda p: p.stat().st_size,
+            reverse=True,
+        )
+        if existing:
+            return existing[0], existing[0].name
+
+    api = HfApi()
+    repos = [os.environ.get("MODEL_REPO")] if os.environ.get("MODEL_REPO") else CANDIDATE_REPOS
+    for repo in repos:
+        if not repo:
+            continue
+        try:
+            files = api.list_repo_files(repo)
+            filename = os.environ.get("MODEL_FILE") or _pick_gguf(list(files))
+            if not filename:
+                continue
+            print(f"[model] downloading {repo}/{filename} ...", flush=True)
+            path = hf_hub_download(repo_id=repo, filename=filename, local_dir=str(MODELS_DIR))
+            return Path(path), filename
+        except Exception as exc:  # noqa: BLE001
+            print(f"[model] {repo} failed: {exc}", flush=True)
+
+    raise RuntimeError(
+        "Could not find the abliterated GGUF model. "
+        "Set MODEL_REPO (and optionally MODEL_FILE) to a Hugging Face repo that has .gguf files."
+    )
+
+
+# --------------------------------------------------------------------------
+# tunnel
+# --------------------------------------------------------------------------
+def download_cloudflared() -> Path:
+    BIN_DIR.mkdir(parents=True, exist_ok=True)
+    exe = BIN_DIR / "cloudflared"
+    if exe.exists():
+        return exe
+    url = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+    print("[tunnel] downloading cloudflared ...", flush=True)
+    urllib.request.urlretrieve(url, exe)
+    exe.chmod(0o755)
+    return exe
+
+
+def start_tunnel() -> tuple[subprocess.Popen, str | None]:
+    exe = download_cloudflared()
+    proc = subprocess.Popen(
+        [str(exe), "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    found = threading.Event()
+    holder: dict[str, str] = {}
+
+    def reader() -> None:
+        assert proc.stderr is not None
+        for line in proc.stderr:
+            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
+            if m and "url" not in holder:
+                holder["url"] = m.group(0)
+                found.set()
+
+    threading.Thread(target=reader, daemon=True).start()
+    found.wait(90)
+    return proc, holder.get("url")
+
+
+# --------------------------------------------------------------------------
+# main
+# --------------------------------------------------------------------------
+def main() -> None:
+    ensure_deps()
+    model_path, model_name = find_model()
+    token = secrets.token_urlsafe(9)
+
+    os.environ["BRIDGE_TOKEN"] = token
+    os.environ["MODEL_PATH"] = str(model_path)
+    os.environ["MODEL_NAME"] = model_name
+    os.environ.setdefault("IDLE_TIMEOUT_MIN", "30")
+    os.environ.setdefault("N_CTX", "8192")
+    os.environ.setdefault("N_GPU_LAYERS", "-1")
+
+    sys.path.insert(0, str(HERE))
+    import uvicorn
+
+    import server  # noqa: E402
+
+    config = uvicorn.Config(server.app, host="127.0.0.1", port=PORT, log_level="warning")
+    uvicorn_server = uvicorn.Server(config)
+    threading.Thread(target=uvicorn_server.run, daemon=True).start()
+
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/status", timeout=1)
+            break
+        except Exception:
+            time.sleep(0.3)
+
+    tunnel_proc, url = start_tunnel()
+    if not url:
+        print("[tunnel] cloudflared did not report a URL. Is the notebook's Internet switch on?", flush=True)
+        tunnel_proc.terminate()
+        return
+
+    link = f"{url}/?t={token}"
+    print("\n" + "=" * 68)
+    print(" KAGGLE AI MOBILE BRIDGE IS RUNNING")
+    print(" Open this link on your phone:")
+    print("   " + link)
+    print()
+    print(" Keep this notebook cell running while you chat.")
+    print(" In the app: Settings (gear) > End session (save GPU).")
+    print("=" * 68 + "\n", flush=True)
+
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("[bridge] interrupted - stopping", flush=True)
+        tunnel_proc.terminate()
+
+
+if __name__ == "__main__":
+    main()
