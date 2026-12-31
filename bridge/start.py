@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -37,11 +38,8 @@ CANDIDATE_REPOS = [
     "QuantFactory/Qwen3-8B-abliterated-GGUF",
 ]
 
-LLAMA_INDEXES = [
-    "https://abetlen.github.io/llama-cpp-python/whl/cu121",
-    "https://abetlen.github.io/llama-cpp-python/whl/cu122",
-    "https://abetlen.github.io/llama-cpp-python/whl/cu124",
-]
+OLLAMA_HOST = "http://127.0.0.1:11434"
+OLLAMA_MODEL = "bridge"
 
 
 # --------------------------------------------------------------------------
@@ -60,26 +58,41 @@ def ensure_deps() -> None:
             print(f"[setup] installing {pkg} ...", flush=True)
             pip_install(pkg)
 
-    try:
-        import llama_cpp  # noqa: F401
-    except Exception:
-        print("[setup] installing llama-cpp-python (CUDA wheel if available) ...", flush=True)
-        ok = False
-        for index in LLAMA_INDEXES:
-            if pip_install("llama-cpp-python", "--extra-index-url", index) == 0:
-                try:
-                    import importlib
 
-                    importlib.invalidate_caches()
-                    import llama_cpp  # noqa: F401
+def ensure_ollama() -> None:
+    if shutil.which("ollama"):
+        return
+    print("[setup] installing Ollama ...", flush=True)
+    subprocess.run("curl -fsSL https://ollama.com/install.sh | sh", shell=True, check=False)
+    if not shutil.which("ollama"):
+        raise RuntimeError("Ollama install failed. Check that the notebook has internet.")
 
-                    ok = True
-                    break
-                except Exception:
-                    continue
-        if not ok:
-            print("[setup] CUDA wheel failed, trying plain llama-cpp-python ...", flush=True)
-            pip_install("llama-cpp-python")
+
+def start_ollama() -> subprocess.Popen:
+    print("[ollama] starting server ...", flush=True)
+    proc = subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(OLLAMA_HOST + "/api/tags", timeout=2)
+            return proc
+        except Exception:
+            time.sleep(1)
+    raise RuntimeError("Ollama did not start in time")
+
+
+def create_ollama_model(model_path: Path) -> None:
+    print("[ollama] importing the GGUF model (one-time, a minute or two) ...", flush=True)
+    modelfile = model_path.parent / "Modelfile"
+    modelfile.write_text("FROM " + model_path.as_posix() + "\n", encoding="utf-8")
+    res = subprocess.run(
+        ["ollama", "create", OLLAMA_MODEL, "-f", str(modelfile)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError("Ollama could not import the model: " + (res.stderr or "")[-500:])
 
 
 # --------------------------------------------------------------------------
@@ -196,14 +209,18 @@ def start_tunnel() -> tuple[subprocess.Popen | None, str | None]:
 def main() -> None:
     ensure_deps()
     model_path, model_name = find_model()
+    ensure_ollama()
+    start_ollama()
+    create_ollama_model(model_path)
     token = secrets.token_urlsafe(9)
 
     os.environ["BRIDGE_TOKEN"] = token
     os.environ["MODEL_PATH"] = str(model_path)
-    os.environ["MODEL_NAME"] = model_name
+    os.environ["MODEL_NAME"] = f"{model_name} (Ollama)"
+    os.environ["OLLAMA_URL"] = OLLAMA_HOST
+    os.environ["OLLAMA_MODEL"] = OLLAMA_MODEL
     os.environ.setdefault("IDLE_TIMEOUT_MIN", "30")
     os.environ.setdefault("N_CTX", "8192")
-    os.environ.setdefault("N_GPU_LAYERS", "-1")
 
     sys.path.insert(0, str(HERE))
     import uvicorn
@@ -225,7 +242,8 @@ def main() -> None:
     tunnel_proc, url = start_tunnel()
     if not url:
         print("[tunnel] cloudflared did not report a URL. Is the notebook's Internet switch on?", flush=True)
-        tunnel_proc.terminate()
+        if tunnel_proc is not None:
+            tunnel_proc.terminate()
         return
 
     link = f"{url}/?t={token}"

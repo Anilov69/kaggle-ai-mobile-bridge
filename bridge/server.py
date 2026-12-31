@@ -13,6 +13,7 @@ import json
 import os
 import threading
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -32,6 +33,8 @@ MODEL_NAME = os.environ.get("MODEL_NAME", "")
 N_CTX = int(os.environ.get("N_CTX", "8192"))
 N_GPU_LAYERS = int(os.environ.get("N_GPU_LAYERS", "-1"))
 IDLE_TIMEOUT_MIN = float(os.environ.get("IDLE_TIMEOUT_MIN", "30"))
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "")
 
 state = {
     "model": None,
@@ -74,6 +77,18 @@ def authorize(token_header: Optional[str] = None, token_query: str = "") -> None
 # --------------------------------------------------------------------------
 def load_model() -> None:
     try:
+        if OLLAMA_URL:
+            deadline = time.time() + 120
+            while time.time() < deadline:
+                try:
+                    urllib.request.urlopen(OLLAMA_URL.rstrip("/") + "/api/tags", timeout=2)
+                    break
+                except Exception:
+                    time.sleep(1)
+            state["ready"] = True
+            state["loading"] = False
+            return
+
         from llama_cpp import Llama
 
         if not MODEL_PATH or not os.path.exists(MODEL_PATH):
@@ -93,8 +108,53 @@ def load_model() -> None:
         state["loading"] = False
 
 
+def _ollama_stream(messages: List[dict], temperature: float, max_tokens: int):
+    """Yield text pieces from Ollama's streaming /api/chat."""
+    payload = json.dumps(
+        {
+            "model": OLLAMA_MODEL,
+            "messages": messages,
+            "stream": True,
+            "options": {
+                "temperature": temperature,
+                "num_predict": max_tokens,
+                "num_ctx": N_CTX,
+            },
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        OLLAMA_URL.rstrip("/") + "/api/chat",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=1800) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line:
+                continue
+            try:
+                j = json.loads(line)
+            except Exception:
+                continue
+            piece = ((j.get("message") or {}).get("content")) or ""
+            if piece:
+                yield piece
+            if j.get("done"):
+                break
+
+
 def run_job(job: Job, messages: List[dict], temperature: float, max_tokens: int) -> None:
     try:
+        if OLLAMA_URL:
+            for piece in _ollama_stream(messages, temperature, max_tokens):
+                if state["closing"] or job.stopped:
+                    job.stopped = True
+                    break
+                job.text += piece
+                touch()
+            job.done = True
+            return
+
         model = state["model"]
         if model is None:
             raise RuntimeError("model is not loaded")
