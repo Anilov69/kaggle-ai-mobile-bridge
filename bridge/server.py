@@ -136,6 +136,8 @@ def _ollama_stream(messages: List[dict], temperature: float, max_tokens: int):
                 j = json.loads(line)
             except Exception:
                 continue
+            if j.get("error"):
+                raise RuntimeError(str(j["error"]))
             piece = ((j.get("message") or {}).get("content")) or ""
             if piece:
                 yield piece
