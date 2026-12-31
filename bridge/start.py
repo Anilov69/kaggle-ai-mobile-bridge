@@ -144,28 +144,50 @@ def download_cloudflared() -> Path:
     return exe
 
 
-def start_tunnel() -> tuple[subprocess.Popen, str | None]:
-    exe = download_cloudflared()
+def _try_tunnel(exe: Path, extra: list[str]) -> tuple[subprocess.Popen, str | None, str]:
     proc = subprocess.Popen(
-        [str(exe), "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate"],
+        [str(exe), "tunnel", "--url", f"http://127.0.0.1:{PORT}", "--no-autoupdate", *extra],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     )
     found = threading.Event()
     holder: dict[str, str] = {}
+    tail: list[str] = []
 
-    def reader() -> None:
-        assert proc.stderr is not None
-        for line in proc.stderr:
+    def reader(stream) -> None:
+        for line in stream:
+            line = line.rstrip()
+            if len(tail) < 60:
+                tail.append(line)
+                print("[cloudflared] " + line[:300], flush=True)
             m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
             if m and "url" not in holder:
                 holder["url"] = m.group(0)
                 found.set()
 
-    threading.Thread(target=reader, daemon=True).start()
-    found.wait(90)
-    return proc, holder.get("url")
+    assert proc.stdout is not None and proc.stderr is not None
+    threading.Thread(target=reader, args=(proc.stdout,), daemon=True).start()
+    threading.Thread(target=reader, args=(proc.stderr,), daemon=True).start()
+    found.wait(60)
+    return proc, holder.get("url"), "\n".join(tail)
+
+
+def start_tunnel() -> tuple[subprocess.Popen | None, str | None]:
+    exe = download_cloudflared()
+    for extra in ([], ["--protocol", "http2"]):
+        print(f"[tunnel] starting cloudflared {extra or ''}".strip(), flush=True)
+        proc, url, tail = _try_tunnel(exe, extra)
+        if url:
+            return proc, url
+        print("[tunnel] no URL from cloudflared, trying next option", flush=True)
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        if tail:
+            print("[tunnel] last output:\n" + tail, flush=True)
+    return None, None
 
 
 # --------------------------------------------------------------------------
