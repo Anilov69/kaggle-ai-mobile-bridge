@@ -115,6 +115,7 @@ def _ollama_stream(messages: List[dict], temperature: float, max_tokens: int):
             "model": OLLAMA_MODEL,
             "messages": messages,
             "stream": True,
+            "think": False,
             "options": {
                 "temperature": temperature,
                 "num_predict": max_tokens,
@@ -138,7 +139,8 @@ def _ollama_stream(messages: List[dict], temperature: float, max_tokens: int):
                 continue
             if j.get("error"):
                 raise RuntimeError(str(j["error"]))
-            piece = ((j.get("message") or {}).get("content")) or ""
+            msg = j.get("message") or {}
+            piece = msg.get("content") or msg.get("thinking") or ""
             if piece:
                 yield piece
             if j.get("done"):
