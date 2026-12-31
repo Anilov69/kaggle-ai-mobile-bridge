@@ -63,6 +63,9 @@ def ensure_ollama() -> None:
     if shutil.which("ollama"):
         return
     print("[setup] installing Ollama ...", flush=True)
+    if not shutil.which("zstd"):
+        print("[setup] installing zstd ...", flush=True)
+        subprocess.run("apt-get update -qq && apt-get install -y -qq zstd", shell=True, check=False)
     subprocess.run("curl -fsSL https://ollama.com/install.sh | sh", shell=True, check=False)
     if not shutil.which("ollama"):
         raise RuntimeError("Ollama install failed. Check that the notebook has internet.")
